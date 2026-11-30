@@ -68,7 +68,7 @@ Priorities are impact-first. Check items off when verified, not just deployed.
 - AdGuard and Authelia metrics are scraped; the `Services` / `DNS & Auth` Grafana dashboard covers DNS queries/blocking and Authelia requests/logins/authz.
 - Loki recovered from a corrupt iSCSI volume; old volume removed and memberlist bootstrap/PVC retention corrected.
 - Kyverno installed with Audit-only policies for image tags, privileged/host access, and resource limits.
-- Kyverno Audit cleaned to 0 failures: cert-manager/Donetick/RabbitMQ limits fixed and PolicyExceptions added for node-exporter, Alloy, and Synology CSI.
+- Kyverno Audit cleaned to 0 failures: cert-manager/Donetick limits fixed and PolicyExceptions added for node-exporter, Alloy, and Synology CSI.
 - Kustomize tracking labels no longer injected into selectors; fixed Donetick/ntfy DNS and the Grafana NetworkPolicy, and recreated the Alertmanager-ntfy relay.
 - Argo CD application-controller memory limit raised to 2Gi after repeated OOMKills stalled sync operations.
 - Authelia OIDC provider live; Paperless-ngx deployed with Postgres, Valkey, and NFS storage.

@@ -55,12 +55,6 @@ spec:
                 equal:
                   - namespace
                   - pod
-              - source_matchers:
-                  - alertname="RabbitMQDown"
-                target_matchers:
-                  - component="rabbitmq"
-                equal:
-                  - instance
             receivers:
               - name: ntfy-critical
                 webhook_configs:
@@ -506,68 +500,6 @@ spec:
                       summary: Prometheus TSDB has more than 200k series
                       description: Series cardinality has exceeded 200k for 30 minutes.
 
-              - name: homelab-rabbitmq
-                rules:
-                  - alert: RabbitMQDown
-                    expr: up{job="rabbitmq"} == 0
-                    for: 5m
-                    labels:
-                      severity: critical
-                      component: rabbitmq
-                    annotations:
-                      summary: RabbitMQ is down
-                      description: Prometheus cannot scrape RabbitMQ for 5 minutes.
-
-                  - alert: RabbitMQMemoryHigh
-                    expr: rabbitmq_process_resident_memory_bytes / rabbitmq_resident_memory_limit_bytes > 0.85
-                    for: 10m
-                    labels:
-                      severity: warning
-                      component: rabbitmq
-                    annotations:
-                      summary: RabbitMQ memory is above 85% of its limit
-                      description: RabbitMQ is close to its memory high watermark.
-
-                  - alert: RabbitMQDiskLow
-                    expr: rabbitmq_disk_space_available_bytes < 1.5 * rabbitmq_disk_space_available_limit_bytes
-                    for: 10m
-                    labels:
-                      severity: warning
-                      component: rabbitmq
-                    annotations:
-                      summary: RabbitMQ disk space is low
-                      description: Available disk space is less than 1.5 times the configured free-space limit.
-
-                  - alert: RabbitMQQueueBacklog
-                    expr: rabbitmq_queue_messages_ready > 1000
-                    for: 15m
-                    labels:
-                      severity: warning
-                      component: rabbitmq
-                    annotations:
-                      summary: RabbitMQ queue {{ $labels.queue }} has a backlog
-                      description: More than 1000 messages have been ready for 15 minutes.
-
-                  - alert: RabbitMQFileDescriptorsHigh
-                    expr: rabbitmq_process_open_fds / rabbitmq_process_max_fds > 0.8
-                    for: 10m
-                    labels:
-                      severity: warning
-                      component: rabbitmq
-                    annotations:
-                      summary: RabbitMQ file descriptor usage is high
-                      description: RabbitMQ is using more than 80% of its file descriptor limit.
-
-                  - alert: RabbitMQAlarm
-                    expr: rabbitmq_alarms_memory_used_watermark == 1 or rabbitmq_alarms_free_disk_space_watermark == 1
-                    for: 5m
-                    labels:
-                      severity: critical
-                      component: rabbitmq
-                    annotations:
-                      summary: RabbitMQ has an active resource alarm
-                      description: RabbitMQ is blocking publishers due to memory or disk pressure.
-
               - name: homelab-apps
                 rules:
                   - alert: AppMonitorDown
@@ -711,11 +643,6 @@ spec:
           - job_name: argocd-applicationset-controller
             static_configs:
               - targets: ["argo-argocd-applicationset-controller-metrics.argocd.svc.cluster.local:8080"]
-
-          - job_name: rabbitmq
-            metrics_path: /metrics/per-object
-            static_configs:
-              - targets: ["rabbitmq.messaging.svc.cluster.local:15692"]
 
           - job_name: synology-snmp
             metrics_path: /snmp

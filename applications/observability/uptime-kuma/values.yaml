@@ -117,10 +117,6 @@ controllers:
             WHERE NOT EXISTS (SELECT 1 FROM monitor WHERE name = 'PostgreSQL')
               AND EXISTS (SELECT 1 FROM user WHERE id = 1);
             INSERT INTO monitor (name, active, user_id, "interval", type, weight, maxretries, retry_interval, description, hostname, port)
-            SELECT 'RabbitMQ AMQP', 1, 1, 60, 'port', 2000, 2, 60, 'RabbitMQ AMQP TCP listener', 'rabbitmq.messaging.svc.cluster.local', 5672
-            WHERE NOT EXISTS (SELECT 1 FROM monitor WHERE name = 'RabbitMQ AMQP')
-              AND EXISTS (SELECT 1 FROM user WHERE id = 1);
-            INSERT INTO monitor (name, active, user_id, "interval", type, weight, maxretries, retry_interval, description, hostname, port)
             SELECT 'Traefik', 1, 1, 60, 'port', 2000, 2, 60, 'Traefik TCP listener', 'traefik.kube-system.svc.cluster.local', 443
             WHERE NOT EXISTS (SELECT 1 FROM monitor WHERE name = 'Traefik')
               AND EXISTS (SELECT 1 FROM user WHERE id = 1);
@@ -193,7 +189,7 @@ controllers:
               AND EXISTS (SELECT 1 FROM user WHERE id = 1);
             INSERT INTO monitor_notification (monitor_id, notification_id)
             SELECT m.id, n.id FROM monitor m, notification n
-            WHERE n.name = CASE WHEN m.name IN ('Argo CD','Argo CD ingress','Grafana','Grafana ingress','Prometheus','Alertmanager','Loki','Uptime Kuma','AdGuard Home','AdGuard DNS','AdGuard Pi DNS','Kubernetes API','PostgreSQL','RabbitMQ AMQP','Traefik','Traefik dashboard','Kuma ingress','Authelia','Kopia backups','CrowdSec LAPI','MQTT broker') THEN 'platform' ELSE 'apps' END
+            WHERE n.name = CASE WHEN m.name IN ('Argo CD','Argo CD ingress','Grafana','Grafana ingress','Prometheus','Alertmanager','Loki','Uptime Kuma','AdGuard Home','AdGuard DNS','AdGuard Pi DNS','Kubernetes API','PostgreSQL','Traefik','Traefik dashboard','Kuma ingress','Authelia','Kopia backups','CrowdSec LAPI','MQTT broker') THEN 'platform' ELSE 'apps' END
               AND NOT EXISTS (SELECT 1 FROM monitor_notification mn WHERE mn.monitor_id = m.id AND mn.notification_id = n.id);
             UPDATE monitor SET maxretries = 2, retry_interval = 60;
             COMMIT;
