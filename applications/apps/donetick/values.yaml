@@ -14,10 +14,22 @@ defaultPodOptions:
     runAsGroup: 1000
     fsGroup: 1000
 
+  # Leave time for the preStop drain and Donetick's own 5s HTTP shutdown.
+  terminationGracePeriodSeconds: 45
+
 controllers:
   donetick:
     type: deployment
-    strategy: Recreate
+
+    # app-template keeps maxSurge/maxUnavailable under `rollingUpdate`, not
+    # nested under `strategy`. With one replica this starts the replacement
+    # pod before removing the old one.
+    strategy: RollingUpdate
+    rollingUpdate:
+      surge: 1
+      # Quoted so the chart's `with` emits maxUnavailable: 0 (integer zero is
+      # treated as unset by Helm templates).
+      unavailable: "0"
 
     containers:
       app:
@@ -60,12 +72,50 @@ controllers:
             drop:
               - ALL
 
+        # Give endpoints/ingress time to stop sending new connections before
+        # the process receives SIGTERM.
+        lifecycle:
+          preStop:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - sleep 10
+
         probes:
-          liveness:
+          # Migrations run synchronously before the HTTP listener starts. Allow
+          # up to 15 minutes for a large migration without restarting the pod.
+          startup:
             enabled: true
+            type: HTTP
+            path: /api/v1/health
+            port: 2021
+            spec:
+              periodSeconds: 5
+              timeoutSeconds: 3
+              failureThreshold: 180
 
           readiness:
             enabled: true
+            type: HTTP
+            path: /api/v1/health
+            port: 2021
+            spec:
+              initialDelaySeconds: 0
+              periodSeconds: 5
+              timeoutSeconds: 3
+              failureThreshold: 3
+              successThreshold: 1
+
+          liveness:
+            enabled: true
+            type: HTTP
+            path: /api/v1/health
+            port: 2021
+            spec:
+              periodSeconds: 10
+              timeoutSeconds: 3
+              failureThreshold: 3
 
         resources:
           requests:
@@ -105,16 +155,3 @@ ingress:
             service:
               identifier: app
               port: http
-
-persistence:
-  data:
-    enabled: true
-
-    accessMode: ReadWriteOnce
-
-    size: 5Gi
-
-    storageClass: synology-iscsi
-
-    globalMounts:
-      - path: /donetick-data
