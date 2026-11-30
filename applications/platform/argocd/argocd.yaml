@@ -18,8 +18,12 @@ spec:
       releaseName: argo
       values: |
         global:
-          domain: boulder.local
-          addPrometheusAnnotations: true
+          domain: argocd.lakotko.synology.me
+          # Prometheus scrapes the four Argo metrics services through the
+          # explicit jobs in applications/observability/monitoring/prometheus.yaml.
+          # Leaving these annotations enabled makes kubernetes-service-endpoints
+          # scrape the same services a second time.
+          addPrometheusAnnotations: false
         configs:
           params:
             server.insecure: "true"
@@ -64,6 +68,13 @@ spec:
           metrics:
             enabled: true
         notifications:
+          metrics:
+            enabled: true
+            service:
+              annotations:
+                prometheus.io/scrape: "true"
+                prometheus.io/port: "9001"
+                prometheus.io/path: "/metrics"
           resources:
             requests:
               cpu: 10m

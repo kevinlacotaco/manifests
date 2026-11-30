@@ -12,6 +12,12 @@ The cluster is managed by **Argo CD** using an **app-of-apps** pattern:
   (`synology-nfs-subdir`).
 - Ingress is Traefik, and secrets are managed with Sealed Secrets.
 
+> **Placeholders:** This public README uses placeholders such as
+> `<your-domain>`, `<node-ip>`, `<nas-ip>`, `<node-hostname>`,
+> `<internal-domain>`, and `<...-nodeport>` for private infrastructure.
+> Real values should live in a private ops note; substitute your own values
+> when following these instructions.
+
 The goal of this repo is that `main` is always deployable. Argo CD does the
 actual deployment; `kubectl apply` is only for bootstrapping or emergency
 debugging.
@@ -78,16 +84,16 @@ Run this checklist when you come back to the cluster after a while:
 
    | What | URL |
    | --- | --- |
-   | Argo CD | <http://boulder.local:8081> |
-   | Grafana | <http://boulder.local:3000> |
-   | Uptime Kuma | <https://kuma.lakotko.synology.me> |
-   | AdGuard Home | <http://192.168.68.71:31628> |
-   | Traefik dashboard | <http://192.168.68.71:8080/dashboard/> |
+   | Argo CD | `https://argocd.<your-domain>` |
+   | Grafana | `https://grafana.<your-domain>` |
+   | Uptime Kuma | `https://kuma.<your-domain>` |
+   | AdGuard Home | `http://<node-ip>:<adguard-web-nodeport>` |
+   | Traefik dashboard | `https://traefik.<your-domain>/dashboard/` |
 
-   `boulder.local` may need an entry in your workstation's `/etc/hosts`:
+   `<node-hostname>` may need an entry in your workstation's `/etc/hosts`:
 
    ```text
-   192.168.68.71 boulder.local
+   <node-ip> <node-hostname>
    ```
 
 ---
@@ -110,8 +116,9 @@ Run this checklist when you come back to the cluster after a while:
 │   │   ├── argocd/              # Argo CD itself, ingress, AppProjects
 │   │   ├── coredns/             # CoreDNS custom host entries
 │   │   ├── nfs-subdir-external-provisioner/
+│   │   ├── messaging/           # Shared messaging namespace + MQTT route
+│   │   ├── mqtt/                # Mosquitto broker Application + manifests
 │   │   ├── postgresql/          # Application + manifests/ (Postgres workload)
-│   │   ├── rabbitmq/            # RabbitMQ operator + RabbitmqCluster CR
 │   │   ├── sealed-secrets/      # Sealed Secrets controller
 │   │   ├── synology-csi/        # Synology CSI driver
 │   │   ├── synology-iscsi-storageclass/
@@ -240,7 +247,7 @@ required.
 The cluster API is expected at:
 
 ```text
-https://192.168.68.71:6443
+https://<node-ip>:6443
 ```
 
 The kubeconfig is normally at `~/.kube/config`, with context name `default`.
@@ -277,10 +284,10 @@ From your workstation:
 ```sh
 cp ~/.kube/config ~/.kube/config.bak.$(date +%Y%m%d)
 
-ssh <user>@192.168.68.71 'sudo cat /etc/rancher/k3s/k3s.yaml' > ~/.kube/config
+ssh <user>@<node-ip> 'sudo cat /etc/rancher/k3s/k3s.yaml' > ~/.kube/config
 
 # k3s writes 127.0.0.1; point it at the server's LAN address instead.
-sed -i 's#https://127.0.0.1:6443#https://192.168.68.71:6443#' ~/.kube/config
+sed -i 's#https://127.0.0.1:6443#https://<node-ip>:6443#' ~/.kube/config
 chmod 600 ~/.kube/config
 
 kubectl config use-context default
@@ -288,14 +295,14 @@ kubectl get nodes -o wide
 ```
 
 Replace `<user>` with your SSH user. If `sudo` requires a TTY, use
-`ssh -t <user>@192.168.68.71 'sudo cat /etc/rancher/k3s/k3s.yaml'`.
+`ssh -t <user>@<node-ip> 'sudo cat /etc/rancher/k3s/k3s.yaml'`.
 
 #### Option B: rotate an expired k3s certificate
 
 On the server:
 
 ```sh
-ssh <user>@192.168.68.71
+ssh <user>@<node-ip>
 
 sudo k3s certificate rotate
 sudo systemctl restart k3s
@@ -308,7 +315,7 @@ You can also verify the cluster directly on the server without copying
 anything:
 
 ```sh
-ssh <user>@192.168.68.71 'sudo k3s kubectl get nodes -o wide'
+ssh <user>@<node-ip> 'sudo k3s kubectl get nodes -o wide'
 ```
 
 ### If you use multiple kubeconfigs
@@ -330,11 +337,72 @@ Argo CD runs in the `argocd` namespace. The server is configured with
 
 ### UI through Traefik
 
+Trusted Let's Encrypt wildcard certificate, routed on the Traefik `websecure`
+entry point:
+
 ```text
-http://boulder.local:8081
+https://argocd.<your-domain>
 ```
 
-Traefik exposes a dedicated `argocd` entry point on port `8081`.
+The certificate is the Synology system-default wildcard
+(`*.<your-domain>`). It is copied into the `argocd/argocd-lakotko-tls`
+Secret by a root DSM Task Scheduler job; see
+[Argo CD certificate sync](#argo-cd-certificate-sync).
+
+Fallback route retained:
+
+```text
+https://argocd.<internal-domain>  # self-signed IngressRoute
+```
+
+The legacy `<node-hostname>:8081` Traefik `argocd` entrypoint and IngressRoute
+have been removed. Argo CD is served only through the `websecure` entrypoint.
+
+### Argo CD certificate sync
+
+The DSM Task Scheduler task `argocd-tls-sync` runs daily as root on the NAS. It:
+
+1. Reads `/usr/syno/etc/certificate/system/default/RSA-fullchain.pem` and
+   `RSA-privkey.pem`.
+2. Aborts if the certificate and key do not match.
+3. Computes a SHA-256 checksum of the pair and skips the update when the
+   `argocd.<your-domain>/cert-sha256` annotation on the Secret already
+   matches.
+4. Writes `argocd/argocd-lakotko-tls` directly over the Kubernetes API at
+   `https://<node-ip>:6443`, verifying the API server against the cluster
+   CA.
+
+The job uses the namespace-scoped ServiceAccount `argocd-tls-sync`, whose Role
+allows only `get`, `update`, and `patch` on the single Secret
+`argocd-lakotko-tls`. RBAC and the token Secret are declared in
+`applications/platform/argocd/rbac.yaml`.
+
+Runtime-only NAS state (never committed):
+
+- `/root/.config/argocd-tls-sync/token` (0600, root-only)
+- `/root/.config/argocd-tls-sync/ca.crt` (0600, root-only)
+- `/root/.config/argocd-tls-sync/curlrc` (0600, root-only)
+- `/var/log/argocd-tls-sync.log` (0600, root-only)
+
+To re-bootstrap after a cluster rebuild, let Argo CD create the RBAC from
+`applications/platform/argocd/rbac.yaml`, then create the target Secret once
+with a temporary self-signed pair so the namespace-scoped Role (which
+intentionally has no `create` verb) can update it:
+
+```sh
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+  -subj "/CN=argocd.<your-domain>" \
+  -addext "subjectAltName=DNS:argocd.<your-domain>" \
+  -keyout /tmp/argocd-tls.key -out /tmp/argocd-tls.crt
+kubectl -n argocd create secret tls argocd-lakotko-tls \
+  --cert=/tmp/argocd-tls.crt --key=/tmp/argocd-tls.key
+shred -u /tmp/argocd-tls.key
+```
+
+Then place the ServiceAccount token, cluster CA, and a curl config
+referencing them in `/root/.config/argocd-tls-sync` on the NAS and run the
+`argocd-tls-sync` DSM task. Do not copy the token or private keys into this
+repository or the NFS share.
 
 ### UI through port-forward (no DNS needed)
 
@@ -374,10 +442,10 @@ curl -sSL -o /tmp/argocd \
 sudo install -m 755 /tmp/argocd /usr/local/bin/argocd
 
 argocd version --client
-argocd login boulder.local:8081 --plaintext --username admin
+argocd login argocd.<your-domain> --username admin
 ```
 
-`--plaintext` is required because the server is HTTP, not HTTPS.
+TLS terminates at Traefik, so use the trusted HTTPS hostname.
 
 Alternative login through port-forward:
 
@@ -454,13 +522,14 @@ Runs `hack/validate.sh`, which currently does the following:
    Inline `helm.values` are written to temporary files, and `$values/...`
    references are resolved against this checkout.
 4. Runs `kubeconform` in strict mode against Kubernetes `1.33.0` schemas on
-   both the Kustomize and Helm-rendered output. It also uses the Datree CRDs
-   catalog for CRDs such as Argo CD `Application`, `SealedSecret`,
-   `IngressRoute`, `HelmChartConfig`, and `RabbitmqCluster`.
+   both the Kustomize and Helm-rendered output. Generated
+   `metadata.creationTimestamp` fields are stripped from temporary copies
+   first. It also uses the Datree CRDs catalog for CRDs such as Argo CD
+   `Application`, `SealedSecret`, `IngressRoute`, and `HelmChartConfig`.
    `CustomResourceDefinition` objects themselves are skipped because the
    Kubernetes JSON schema catalog does not publish a schema for that kind.
-5. Runs `kubeconform` on standalone manifests under `applications/`
-   (excluding `kustomization.yaml` and `values.yaml`).
+5. Runs `kubeconform` on sanitized copies of standalone manifests under
+   `applications/` (excluding `kustomization.yaml` and `values.yaml`).
 6. Runs `kube-linter` on the Kustomize and Helm-rendered output.
 
 Current baseline (at the time of writing):
@@ -613,28 +682,18 @@ kubectl -n kube-system get svc traefik
 kubectl -n argocd port-forward svc/argo-argocd-server 8080:80
 kubectl -n monitoring port-forward svc/grafana 3000:80
 kubectl -n monitoring port-forward svc/prometheus-server 9090:80
-kubectl -n messaging port-forward svc/rabbitmq 15672:15672
 ```
 
 Service names can differ by chart version. Run `kubectl -n <namespace> get svc`
 first.
 
-### RabbitMQ MQTT
+### MQTT
 
-RabbitMQ exposes MQTT on `192.168.68.71:1883` through Traefik. The dedicated
-non-admin user is `mqttuser`; its password is stored in the sealed
-`messaging/rabbitmq-mqtt-auth` Secret:
-
-```sh
-kubectl -n messaging get secret rabbitmq-mqtt-auth \
-  -o jsonpath='{.data.username}' | base64 -d; echo
-kubectl -n messaging get secret rabbitmq-mqtt-auth \
-  -o jsonpath='{.data.password}' | base64 -d; echo
-```
-
-The `rabbitmq-mqtt-user` PostSync Job recreates the user and its vhost
-permissions after each sync. Change the password by re-sealing the Secret,
-then re-running the sync.
+Mosquitto is the MQTT broker, managed by the `mqtt` child Application from
+`applications/platform/mqtt/manifests`. Traefik's dedicated `mqtt` entrypoint
+exposes it on `<node-ip>:1883`; the `messaging/mqtt` IngressRouteTCP routes to
+the Mosquitto `mqtt` Service. Broker credentials are sealed in
+`messaging/mosquitto-auth`. See `docs/govee2mqtt.md` for a client example.
 
 ### Helm
 
@@ -671,6 +730,11 @@ Rules:
 - **Never commit plaintext Secrets.** `.gitignore` blocks the known plaintext
   filenames, and the pre-commit `gitleaks` hook catches most accidents.
 - SealedSecret files are safe to commit.
+- Remove generated `metadata.creationTimestamp: null` fields (including the
+  copy under `spec.template.metadata`) before committing. `kubectl` and
+  `kubeseal` can emit this server-managed field again when resealing; strict
+  schema validation strips it from temporary render output, but committed
+  manifests should not contain it.
 - SealedSecrets are encrypted to the controller's key. If that key is lost,
   existing SealedSecrets cannot be decrypted. Back up the controller key:
 
@@ -730,9 +794,9 @@ plaintext secret with the new controller certificate.
 | `applications` | `argocd` | Git path `applications` | App-of-apps; auto prune/self-heal |
 | `adguard-home` | `networking` | Git path `applications/apps/adguard-home/overlays/home` | Only pure Kustomize workload; pinned image and probes |
 | `authelia` | `auth` | Git path `applications/platform/authelia/manifests` | 2 replicas; Postgres storage; Redis sessions; OIDC provider |
-| `argocd` | `argocd` | Helm `argo-cd` `9.5.14` | Self-managing; UI on 8081; old `argocd-*` release and duplicate RBAC removed |
+| `argocd` | `argocd` | Helm `argo-cd` `9.5.14` | Self-managing; UI at `https://argocd.<your-domain>`; old `argocd-*` release and duplicate RBAC removed |
 | `alloy` | `monitoring` | Helm `alloy` `1.8.1` | Ships pod logs to Loki |
-| `grafana` | `monitoring` | Helm `grafana` `7.3.7` | Postgres storage; 10Gi iSCSI retained for plugins/rollback; UI on 3000 |
+| `grafana` | `monitoring` | Helm `grafana` `7.3.7` | Postgres storage; 10Gi iSCSI retained for plugins/rollback; UI at `https://grafana.<your-domain>` |
 | `kyverno` | `kyverno` | Helm `kyverno` `3.9.2` | Policy engine; admission, background, cleanup, reports controllers; PolicyExceptions enabled in `kyverno` |
 | `kyverno-policies` | `kyverno` | Git path `applications/platform/kyverno-policies/manifests` | Audit-only ClusterPolicies: no `:latest`, no privileged/host access, require limits; 0 current failures |
 | `loki` | `monitoring` | Helm `loki` `6.55.0` | SingleBinary; 20Gi iSCSI; fed by Alloy; memcached caches disabled to save memory |
@@ -740,7 +804,7 @@ plaintext secret with the new controller certificate.
 | `prometheus-snmp-exporter` | `monitoring` | Helm `prometheus-snmp-exporter` `9.21.1` | Synology SNMPv3 system, disk, RAID, and network metrics |
 | `prometheus-postgres-exporter` | `monitoring` | Helm `prometheus-postgres-exporter` `8.2.5` | Postgres metrics exporter; DB role `postgres_exporter` with `pg_monitor` |
 | `nfs-subdir-provisioner` | `nfs-provisioner` | Helm `4.0.18` | Creates `synology-nfs-subdir` |
-| `rabbitmq-operator` | `rabbitmq-system` | Git path `config/installation` | Operator `v2.12.0`, image pinned to `2.12.0` |
+| `mqtt` | `messaging` | Git path `applications/platform/mqtt/manifests` | Mosquitto broker; Traefik `mqtt` entrypoint on port 1883 |
 | `sealed-secrets` | `kube-system` | Helm `2.17.0` | Controller |
 | `synology-csi` | `synology-csi` | Helm `0.10.1` | iSCSI driver |
 | `uptime-kuma` | `monitoring` | Helm `app-template` `3.7.2` | 5Gi iSCSI |
@@ -757,10 +821,10 @@ Additional resources not represented as child Applications:
 
 | Resource | Namespace | Notes |
 | --- | --- | --- |
-| `rabbitmq` RabbitmqCluster | `messaging` | 1 replica, 20Gi iSCSI |
+| `mqtt` IngressRouteTCP | `messaging` | Routes the Traefik `mqtt` entrypoint to the Mosquitto Service |
 | `synology-iscsi` StorageClass | cluster-wide | Synology CSI, iSCSI, Retain |
 | `traefik` HelmChartConfig | `kube-system` | Extra entry points and dashboard |
-| `coredns-custom` ConfigMap | `kube-system` | `hoist.local` -> `192.168.68.138` |
+| `coredns-custom` ConfigMap | `kube-system` | `<nas-hostname>` -> `<nas-ip>` |
 | `postgres` StatefulSet | `database` | Managed by the `postgresql` child Application |
 | `postgres-init-apps` Job | `database` | Creates the `mealie`, `donetick`, `paperless`, `speedtest`, and `authelia` roles/databases |
 | `postgres-app-secrets` | `database` | Sealed app DB passwords used by the init Job |
@@ -802,11 +866,11 @@ workloads. The initial policy set covers:
 
 Inspect them with `kubectl get clusterpolicy` and the results with
 `kubectl get policyreport -A`. The initial audit found violations in
-cert-manager, Donetick, monitoring, RabbitMQ, the NFS provisioner, and the
-Synology CSI driver.
+cert-manager, Donetick, monitoring, the NFS provisioner, and the Synology CSI
+driver.
 
-The real issues are fixed: cert-manager, Donetick, and RabbitMQ now set CPU
-and memory limits. Narrow `PolicyException` resources cover the legitimate
+The real issues are fixed: cert-manager and Donetick now set CPU and memory
+limits. Narrow `PolicyException` resources cover the legitimate
 platform workloads that need host access:
 
 - `allow-node-exporter-host-access` for `hostNetwork`/`hostPath`.
@@ -867,19 +931,19 @@ Postgres dump is included in the central backup CronJob, and
 Paperless-ngx uses the Authelia OIDC provider directly; there is no
 forward-auth middleware on its Ingress. The Authelia client is
 `paperless-ngx` with callback
-`https://paperless.lakotko.synology.me/accounts/oidc/authelia/login/callback/`
+`https://paperless.<your-domain>/accounts/oidc/authelia/login/callback/`
 and scopes `openid`, `profile`, `email`, and `groups`.
 
 Users in Authelia's `admins` group are promoted to Paperless superuser on
 login. The local `paperless-admin` account remains as break-glass access; its
 password is in the `paperless-secrets` SealedSecret. The Synology reverse proxy
-must forward `paperless.lakotko.synology.me` to Traefik at
-`http://192.168.68.71:80` and preserve the Host header, like the Mealie and
+must forward `paperless.<your-domain>` to Traefik at
+`http://<node-ip>:80` and preserve the Host header, like the Mealie and
 Donetick rules.
 
 ### Forgejo
 
-Forgejo runs at `git.lakotko.synology.me` with native login rather than Authelia
+Forgejo runs at `git.<your-domain>` with native login rather than Authelia
 forward-auth, so git-over-HTTPS, API tokens, and runner registration work
 normally. It uses Postgres database `forgejo` and a 20Gi NFS volume
 (`forgejo-data`) for repositories, attachments, and LFS objects.
@@ -893,30 +957,29 @@ workflows with access to cluster credentials.
 GitHub push mirroring is configured per repository in Forgejo with a GitHub
 personal access token; the token is stored in Forgejo's database, not in Git.
 
-The Synology reverse proxy must forward `git.lakotko.synology.me` to Traefik at
-`http://192.168.68.71:80` and preserve the Host header.
+The Synology reverse proxy must forward `git.<your-domain>` to Traefik at
+`http://<node-ip>:80` and preserve the Host header.
 
 ### Endpoints and ports
 
 | Endpoint | Address |
 | --- | --- |
-| Kubernetes API | `https://192.168.68.71:6443` |
-| Argo CD | `http://boulder.local:8081` |
-| Grafana | `http://boulder.local:3000` |
-| Uptime Kuma | `https://kuma.lakotko.synology.me` |
-| Mealie | `https://meals.lakotko.synology.me` |
-| Donetick | `https://tasks.lakotko.synology.me` |
-| Paperless-ngx | `https://paperless.lakotko.synology.me` |
-| Forgejo | `https://git.lakotko.synology.me` |
-| Homepage | `https://home.lakotko.synology.me` |
-| ntfy | `https://ntfy.lakotko.synology.me` |
-| RabbitMQ MQTT | `mqtt://192.168.68.71:1883` |
-| RabbitMQ management | `http://localhost:15672` after `kubectl -n messaging port-forward svc/rabbitmq 15672:15672` |
-| AdGuard web | `http://192.168.68.71:31628` |
-| AdGuard DNS (UDP) | `192.168.68.71:30915` |
-| AdGuard DNS (TCP) | `192.168.68.71:30916` |
-| Traefik dashboard | `http://192.168.68.71:8080/dashboard/` |
-| Synology NAS | `192.168.68.138` |
+| Kubernetes API | `https://<node-ip>:6443` |
+| Argo CD | `https://argocd.<your-domain>` |
+| Grafana | `https://grafana.<your-domain>` |
+| Uptime Kuma | `https://kuma.<your-domain>` |
+| Mealie | `https://meals.<your-domain>` |
+| Donetick | `https://tasks.<your-domain>` |
+| Paperless-ngx | `https://paperless.<your-domain>` |
+| Forgejo | `https://git.<your-domain>` |
+| Homepage | `https://home.<your-domain>` |
+| ntfy | `https://ntfy.<your-domain>` |
+| MQTT (Mosquitto) | `mqtt://<node-ip>:1883` |
+| AdGuard web | `http://<node-ip>:<adguard-web-nodeport>` |
+| AdGuard DNS (UDP) | `<node-ip>:<adguard-dns-udp-nodeport>` |
+| AdGuard DNS (TCP) | `<node-ip>:<adguard-dns-tcp-nodeport>` |
+| Traefik dashboard | `https://traefik.<your-domain>/dashboard/` |
+| Synology NAS | `<nas-ip>` |
 
 ### Synology SNMP metrics
 
@@ -926,7 +989,7 @@ DSM, enable SNMP under **Control Panel > Terminal & SNMP > SNMP**, create user
 the Kubernetes node/network. The username and passwords are stored in the
 `snmp-exporter-auth` SealedSecret in `monitoring`.
 
-`prometheus-snmp-exporter` scrapes `192.168.68.138` with module `synology`.
+`prometheus-snmp-exporter` scrapes `<nas-ip>` with module `synology`.
 Prometheus records:
 
 - System: `synology_cpu_utilization_percent`,
@@ -953,7 +1016,7 @@ status/capacity, network throughput/link status, and a table of all SNMP
 metrics. The exporter is reachable at
 `prometheus-snmp-exporter.monitoring.svc.cluster.local:9116`.
 
-Grafana also provisions five compact operational dashboards from
+Grafana also provisions compact operational dashboards from
 `applications/observability/monitoring/grafana-dashboards.yaml`:
 
 - **Kubernetes Capacity** — node CPU/memory, requests and limits against
@@ -972,12 +1035,49 @@ Grafana also provisions five compact operational dashboards from
 
 - **PostgreSQL** — connections by database, database size, transactions per second, cache hit ratio, locks, deadlocks, temp bytes, active sessions, max transaction duration, WAL size, and archiver failures.
 
+The `Services` folder adds a **DNS & Auth** dashboard with AdGuard DNS
+query, blocking, processing-time, top-client, and top-domain panels, plus
+Authelia request, login, 2FA, authorization, and latency panels. AdGuard
+metrics come from `sfragata/adguardhome_exporter`, which polls the AdGuard
+API using `monitoring/adguard-metrics-auth`; Authelia exposes its own
+Prometheus endpoint on `auth/authelia:9959` and is scraped per replica.
+
+### Grafana access and TLS
+
+Grafana is served on the Traefik `websecure` entry point at
+`https://grafana.<your-domain>`. It no longer uses a dedicated Traefik
+entry point on port `3000`, so the only exposed Grafana port is `443` through
+Traefik. Grafana keeps its own admin login and stays LAN-only; the AdGuard
+rewrite sends the hostname to `<node-ip>`.
+
+The IngressRoute uses `monitoring/grafana-lakotko-tls`, a copy of the trusted
+`*.<your-domain>` Secret. The DSM task `argocd-tls-sync` remains the
+source of truth in `argocd/argocd-lakotko-tls`; the in-cluster CronJob
+`monitoring/grafana-tls-sync` mirrors it into `monitoring` daily so the
+private key never enters Git. The target Secret must exist before the job can
+update it; both RBAC roles are namespaced and scoped to the single Secret.
+
+### Traefik dashboard access and TLS
+
+The Traefik dashboard is served on the `websecure` entry point at
+`https://traefik.<your-domain>/dashboard/`. It keeps the existing BasicAuth
+and LAN allowlist. The dedicated `traefik` entry point on port `8080` remains
+internal for `/ping` health probes and is no longer published as a Service
+port.
+
+The IngressRoute uses `kube-system/traefik-lakotko-tls`, a copy of the trusted
+`*.<your-domain>` Secret. The DSM task `argocd-tls-sync` remains the source of
+truth in `argocd/argocd-lakotko-tls`; the in-cluster CronJob
+`kube-system/traefik-tls-sync` mirrors it into `kube-system` daily so the
+private key never enters Git. The target Secret must exist before the job can
+update it; both RBAC roles are namespaced and scoped to the single Secret.
+
 ### Storage
 
 | StorageClass | Backing store | Typical use |
 | --- | --- | --- |
 | `synology-iscsi` | Synology iSCSI, `/volume1` | Databases, SQLite apps, and single-writer workloads |
-| `synology-nfs-subdir` | NFS `192.168.68.138:/volume1/k8s-nfs` | Mealie shared media and other ReadWriteMany data; default class |
+| `synology-nfs-subdir` | NFS `<nas-ip>:/volume1/k8s-nfs` | Mealie shared media and other ReadWriteMany data; default class |
 
 `synology-nfs` is **not** a real StorageClass in this cluster. Use
 `synology-nfs-subdir` for NFS.
@@ -993,6 +1093,24 @@ Mealie keeps its media on `synology-nfs-subdir` because it is shared
 ReadWriteMany data, and runs as UID/GID 911; the NFS export must allow that UID.
 ntfy uses `synology-iscsi` because SQLite on NFS is unsafe. Verify a non-root
 write from a test pod before relying on NFS for a new application.
+
+### Kubernetes datastore backup
+
+k3s uses SQLite, not etcd, so the backup source is
+`/var/lib/rancher/k3s/server/db/state.db`; `k3s etcd-snapshot` does not apply.
+The `k3s-backup/k3s-sqlite-backup` CronJob runs daily at 01:00
+America/New_York, uses SQLite `VACUUM INTO` for an online snapshot, verifies
+`PRAGMA integrity_check`, and writes a SHA256 plus JSON metadata to
+`<nas-ip>:/volume1/k8s-nfs/k3s-backups`. It keeps 30 days of backups.
+
+The CronJob runs in a privileged namespace because it mounts the k3s state
+directory from `boulder`; a default-deny NetworkPolicy, ResourceQuota, and
+LimitRange constrain it. This is Kubernetes state only. Application data on
+PVCs and NFS is handled by Kopia and the app-specific dumps.
+
+Before a k3s upgrade, take a fresh backup at the start of the maintenance
+window; do not rely on the previous night's copy. See
+[`docs/runbooks/k3s-traefik-upgrade.md`](docs/runbooks/k3s-traefik-upgrade.md).
 
 ### SQLite single-writer workloads
 
@@ -1049,10 +1167,8 @@ SingleBinary Loki with filesystem/TSDB storage. Re-enable them only if Loki is
 split into read/write/backend components or ingestion grows enough to need a
 shared cache.
 
-The rendered workload requests total about 4Gi of memory and 1.3 CPU. The
-RabbitMQ operator and broker are managed outside the rendered Helm output; with
-their requests included, the node is roughly 5.5Gi committed, leaving room for
-bursts and future applications. Check actual pressure with:
+The rendered workload requests total about 4Gi of memory and 1.3 CPU, leaving
+room for bursts and future applications. Check actual pressure with:
 
 ```sh
 kubectl top node
@@ -1121,7 +1237,7 @@ kubectl -n kube-system logs deploy/traefik --tail=100
 kubectl get ingressroute -A
 ```
 
-Remember that `boulder.local` may need a local `/etc/hosts` entry.
+Remember that `<node-hostname>` may need a local `/etc/hosts` entry.
 
 ### SealedSecret will not decrypt
 
@@ -1136,7 +1252,7 @@ If the controller key changed, restore the old key or re-seal the secret.
 ### k3s itself
 
 ```sh
-ssh <user>@192.168.68.71
+ssh <user>@<node-ip>
 sudo systemctl status k3s
 sudo journalctl -u k3s -f
 sudo k3s kubectl get nodes
@@ -1170,23 +1286,15 @@ fixed.
 - [x] Verify Mealie can write to `mealie-media` as UID/GID 911.
 - [x] Remove the old `ntfy-ntfy-data` NFS PVC once ntfy is healthy on iSCSI.
 - [x] Delete the Released ntfy NFS PV.
-- [x] Set real hostnames: `meals.lakotko.synology.me` for Mealie,
-  `tasks.lakotko.synology.me` for Donetick, and
-  `ntfy.lakotko.synology.me` for ntfy.
+- [x] Set real hostnames: `meals.<your-domain>` for Mealie,
+  `tasks.<your-domain>` for Donetick, and
+  `ntfy.<your-domain>` for ntfy.
 - [x] Remove the stale duplicate
   `applications/apps/adguard-home/overlays/home/application.yaml`.
 - [x] Fix the Argo CD IngressRoute service name to `argo-argocd-server`, which
   matches the `argo` Helm release.
-- [x] Remove the stale `rabbitmq-values` ConfigMap and `rabbitmq-auth`
-  SealedSecret from the repo.
-- [x] Remove the orphaned Bitnami `messaging/rabbitmq` StatefulSet and its old
-  8Gi NFS PVC after confirming they hold no data.
-- [x] Delete the Released RabbitMQ NFS PV.
-- [x] Confirm the retired NAS folders are gone:
+- [x] Confirm the retired NAS folder is gone:
   - `/volume1/k8s-nfs/ntfy-ntfy-ntfy-data-pvc-e417e1f1-97ac-4c31-8182-d89a95dddad7`
-  - `/volume1/k8s-nfs/messaging-data-rabbitmq-0-pvc-dc751ff6-5697-451b-8960-7650503554ab`
-- [x] Verify the pinned `rabbitmq-cluster-operator` `v2.12.0` reconciles the
-  `RabbitmqCluster` into a `rabbitmq-server` StatefulSet.
 - [ ] Verify the `postgres` security context on the cluster. It now runs as
   UID/GID 70 and needs the CSI volume to honor `fsGroup`.
 
@@ -1264,7 +1372,11 @@ fixed.
   plaintext credentials.
 - SealedSecrets are safe to commit; plaintext Secrets are not.
 - The pre-commit hook runs `gitleaks`, but it is not a substitute for care.
-- The Traefik dashboard is enabled with `--api.insecure=true`. Keep it on the
-  trusted LAN; do not expose it to the internet.
+- The Traefik dashboard is served at `https://traefik.<your-domain>` on the
+  `websecure` entrypoint and protected by BasicAuth and an IP allowlist. It is
+  LAN-only; do not expose it to the internet. The dedicated `traefik`
+  entrypoint remains internal to the pod for health probes and is not
+  published as a Service port.
 - Argo CD is running with `server.insecure: "true"` because TLS terminates at
-  Traefik. Do not expose port `8081` publicly.
+  Traefik. It is reachable only through the `websecure` entrypoint; do not add
+  a direct Argo CD port.

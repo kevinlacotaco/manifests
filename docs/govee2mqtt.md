@@ -2,7 +2,7 @@
 
 Govee bridge running in the cluster. It replaces the old Docker container on the
 Synology NAS and publishes Govee plugs, lights, and H5106 air-quality monitors to
-RabbitMQ for Home Assistant discovery.
+Mosquitto for Home Assistant discovery.
 
 ## Where it runs
 
@@ -28,11 +28,10 @@ needed. A restart re-authenticates with the Govee cloud.
 
 | Item | Value |
 |---|---|
-| Broker | `rabbitmq.messaging.svc.cluster.local:1883` |
+| Broker | `mqtt.messaging.svc.cluster.local:1883` |
 | User | `govee2mqtt` |
 | App secret | `govee2mqtt-secrets` in `govee2mqtt` |
-| RabbitMQ auth secret | `govee2mqtt-mqtt-auth` in `messaging` |
-| User-sync Job | `rabbitmq-govee2mqtt-mqtt-user` |
+| Broker auth secret | `mosquitto-auth` in `messaging` (key `govee2mqtt`) |
 
 The app secret contains `GOVEE_API_KEY`, `GOVEE_EMAIL`, `GOVEE_PASSWORD`, and
 `GOVEE_MQTT_PASSWORD`. Both secrets are SealedSecrets; no plaintext is committed.
@@ -68,28 +67,21 @@ kubectl -n govee2mqtt rollout restart deploy/govee2mqtt
 kubectl -n govee2mqtt rollout status deploy/govee2mqtt
 ```
 
-Check the bridge is connected to both Govee IoT and RabbitMQ:
+Check the bridge is connected to both Govee IoT and Mosquitto:
 
 ```bash
 kubectl -n govee2mqtt logs deploy/govee2mqtt --tail=200 \
   | grep -E 'Connected to IoT|Connected to mqtt broker|http server'
 ```
 
-Check the MQTT user:
-
-```bash
-kubectl -n messaging exec rabbitmq-server-0 -- rabbitmqctl list_users | grep govee2mqtt
-```
-
 ## Rotating the MQTT password
 
 1. Generate a new password.
-2. Reseal `govee2mqtt-mqtt-auth` (`username`, `password`) in `messaging`.
+2. Reseal `mosquitto-auth` key `govee2mqtt` in `messaging`.
 3. Reseal `govee2mqtt-secrets` (`GOVEE_MQTT_PASSWORD`) in `govee2mqtt` with the
    same value.
-4. Commit, push, and sync the `rabbitmq` and `govee2mqtt` apps.
-5. The PostSync Job updates the RabbitMQ user, then restart the Deployment so the
-   new environment is loaded:
+4. Commit, push, and sync the `mqtt` and `govee2mqtt` apps.
+5. Restart the Deployment so the new environment is loaded:
    `kubectl -n govee2mqtt rollout restart deploy/govee2mqtt`.
 
 ## Updating the image
@@ -111,9 +103,9 @@ The old NAS container is stopped but retained. To roll back temporarily:
 SYNO.Docker.Container method=start name=govee2mqtt
 ```
 
-It still points at the old `192.168.128.2` broker and the missing `govee2mqtt`
-RabbitMQ user, so it will not publish until reconfigured. Stop it again before
-using the cluster bridge.
+It still points at the old `192.168.128.2` broker and its old credentials, so it
+will not publish until reconfigured. Stop it again before using the cluster
+bridge.
 
 ## Known warning
 

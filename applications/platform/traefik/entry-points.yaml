@@ -12,6 +12,24 @@ spec:
       limits:
         cpu: 500m
         memory: 512Mi
+    # Keep ingress available through a single Traefik pod failure or rollout.
+    # maxUnavailable is used instead of minAvailable so a temporary scale-down
+    # to one replica cannot block node drains.
+    deployment:
+      replicas: 2
+    podDisruptionBudget:
+      enabled: true
+      maxUnavailable: 1
+    affinity:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: traefik
+                  app.kubernetes.io/instance: traefik-kube-system
+              topologyKey: kubernetes.io/hostname
     # CrowdSec bouncer plugin. The plugin is downloaded from the Traefik
     # plugin catalog at startup, so Traefik needs egress access to GitHub.
     experimental:
@@ -42,8 +60,9 @@ spec:
             names:
               User-Agent: keep
     additionalArguments:
-      # The dashboard is served by an authenticated IngressRoute on the traefik
-      # entrypoint; the insecure API must stay disabled.
+      # The dashboard is served by an authenticated IngressRoute on websecure.
+      # The traefik entrypoint stays internal for /ping probes; the insecure API
+      # must remain disabled.
       - "--api.dashboard=true"
       # k3s servicelb (klipper-lb) masquerades LoadBalancer traffic, so Traefik sees
       # the svclb pod IP rather than the Synology source. Trust the cluster pod CIDR.
@@ -54,23 +73,13 @@ spec:
       dashboard:
         enabled: false
     ports:
-      argocd:
-        port: 8081
-        expose:
-          default: true
-        exposedPort: 8081
-        protocol: TCP
       traefik:
         port: 8080
+        # Keep the entrypoint inside the pod for /ping health probes, but do
+        # not publish it as a Traefik Service port.
         expose:
-          default: true
+          default: false
         exposedPort: 8080
-        protocol: TCP
-      grafana:
-        port: 3000
-        expose:
-          default: true
-        exposedPort: 3000
         protocol: TCP
       mqtt:
         port: 1883
