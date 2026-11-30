@@ -15,7 +15,6 @@ spec:
     - https://bitnami.github.io/sealed-secrets
     - https://christian-schlichtherle.github.io/synology-csi-chart
     - https://kubernetes-sigs.github.io/nfs-subdir-external-provisioner/
-    - https://github.com/rabbitmq/cluster-operator
     - https://kyverno.github.io/kyverno/
     - https://crowdsecurity.github.io/helm-charts
   destinations:
@@ -27,8 +26,6 @@ spec:
       namespace: synology-csi
     - server: https://kubernetes.default.svc
       namespace: nfs-provisioner
-    - server: https://kubernetes.default.svc
-      namespace: rabbitmq-system
     - server: https://kubernetes.default.svc
       namespace: messaging
     - server: https://kubernetes.default.svc

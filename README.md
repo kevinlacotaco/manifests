@@ -116,8 +116,9 @@ Run this checklist when you come back to the cluster after a while:
 │   │   ├── argocd/              # Argo CD itself, ingress, AppProjects
 │   │   ├── coredns/             # CoreDNS custom host entries
 │   │   ├── nfs-subdir-external-provisioner/
+│   │   ├── messaging/           # Shared messaging namespace + MQTT route
+│   │   ├── mqtt/                # Mosquitto broker Application + manifests
 │   │   ├── postgresql/          # Application + manifests/ (Postgres workload)
-│   │   ├── rabbitmq/            # RabbitMQ operator + RabbitmqCluster CR
 │   │   ├── sealed-secrets/      # Sealed Secrets controller
 │   │   ├── synology-csi/        # Synology CSI driver
 │   │   ├── synology-iscsi-storageclass/
@@ -521,13 +522,14 @@ Runs `hack/validate.sh`, which currently does the following:
    Inline `helm.values` are written to temporary files, and `$values/...`
    references are resolved against this checkout.
 4. Runs `kubeconform` in strict mode against Kubernetes `1.33.0` schemas on
-   both the Kustomize and Helm-rendered output. It also uses the Datree CRDs
-   catalog for CRDs such as Argo CD `Application`, `SealedSecret`,
-   `IngressRoute`, `HelmChartConfig`, and `RabbitmqCluster`.
+   both the Kustomize and Helm-rendered output. Generated
+   `metadata.creationTimestamp` fields are stripped from temporary copies
+   first. It also uses the Datree CRDs catalog for CRDs such as Argo CD
+   `Application`, `SealedSecret`, `IngressRoute`, and `HelmChartConfig`.
    `CustomResourceDefinition` objects themselves are skipped because the
    Kubernetes JSON schema catalog does not publish a schema for that kind.
-5. Runs `kubeconform` on standalone manifests under `applications/`
-   (excluding `kustomization.yaml` and `values.yaml`).
+5. Runs `kubeconform` on sanitized copies of standalone manifests under
+   `applications/` (excluding `kustomization.yaml` and `values.yaml`).
 6. Runs `kube-linter` on the Kustomize and Helm-rendered output.
 
 Current baseline (at the time of writing):
@@ -680,28 +682,18 @@ kubectl -n kube-system get svc traefik
 kubectl -n argocd port-forward svc/argo-argocd-server 8080:80
 kubectl -n monitoring port-forward svc/grafana 3000:80
 kubectl -n monitoring port-forward svc/prometheus-server 9090:80
-kubectl -n messaging port-forward svc/rabbitmq 15672:15672
 ```
 
 Service names can differ by chart version. Run `kubectl -n <namespace> get svc`
 first.
 
-### RabbitMQ MQTT
+### MQTT
 
-RabbitMQ exposes MQTT on `<node-ip>:1883` through Traefik. The dedicated
-non-admin user is `mqttuser`; its password is stored in the sealed
-`messaging/rabbitmq-mqtt-auth` Secret:
-
-```sh
-kubectl -n messaging get secret rabbitmq-mqtt-auth \
-  -o jsonpath='{.data.username}' | base64 -d; echo
-kubectl -n messaging get secret rabbitmq-mqtt-auth \
-  -o jsonpath='{.data.password}' | base64 -d; echo
-```
-
-The `rabbitmq-mqtt-user` PostSync Job recreates the user and its vhost
-permissions after each sync. Change the password by re-sealing the Secret,
-then re-running the sync.
+Mosquitto is the MQTT broker, managed by the `mqtt` child Application from
+`applications/platform/mqtt/manifests`. Traefik's dedicated `mqtt` entrypoint
+exposes it on `<node-ip>:1883`; the `messaging/mqtt` IngressRouteTCP routes to
+the Mosquitto `mqtt` Service. Broker credentials are sealed in
+`messaging/mosquitto-auth`. See `docs/govee2mqtt.md` for a client example.
 
 ### Helm
 
@@ -738,6 +730,11 @@ Rules:
 - **Never commit plaintext Secrets.** `.gitignore` blocks the known plaintext
   filenames, and the pre-commit `gitleaks` hook catches most accidents.
 - SealedSecret files are safe to commit.
+- Remove generated `metadata.creationTimestamp: null` fields (including the
+  copy under `spec.template.metadata`) before committing. `kubectl` and
+  `kubeseal` can emit this server-managed field again when resealing; strict
+  schema validation strips it from temporary render output, but committed
+  manifests should not contain it.
 - SealedSecrets are encrypted to the controller's key. If that key is lost,
   existing SealedSecrets cannot be decrypted. Back up the controller key:
 
@@ -807,7 +804,7 @@ plaintext secret with the new controller certificate.
 | `prometheus-snmp-exporter` | `monitoring` | Helm `prometheus-snmp-exporter` `9.21.1` | Synology SNMPv3 system, disk, RAID, and network metrics |
 | `prometheus-postgres-exporter` | `monitoring` | Helm `prometheus-postgres-exporter` `8.2.5` | Postgres metrics exporter; DB role `postgres_exporter` with `pg_monitor` |
 | `nfs-subdir-provisioner` | `nfs-provisioner` | Helm `4.0.18` | Creates `synology-nfs-subdir` |
-| `rabbitmq-operator` | `rabbitmq-system` | Git path `config/installation` | Operator `v2.12.0`, image pinned to `2.12.0` |
+| `mqtt` | `messaging` | Git path `applications/platform/mqtt/manifests` | Mosquitto broker; Traefik `mqtt` entrypoint on port 1883 |
 | `sealed-secrets` | `kube-system` | Helm `2.17.0` | Controller |
 | `synology-csi` | `synology-csi` | Helm `0.10.1` | iSCSI driver |
 | `uptime-kuma` | `monitoring` | Helm `app-template` `3.7.2` | 5Gi iSCSI |
@@ -824,7 +821,7 @@ Additional resources not represented as child Applications:
 
 | Resource | Namespace | Notes |
 | --- | --- | --- |
-| `rabbitmq` RabbitmqCluster | `messaging` | 1 replica, 20Gi iSCSI |
+| `mqtt` IngressRouteTCP | `messaging` | Routes the Traefik `mqtt` entrypoint to the Mosquitto Service |
 | `synology-iscsi` StorageClass | cluster-wide | Synology CSI, iSCSI, Retain |
 | `traefik` HelmChartConfig | `kube-system` | Extra entry points and dashboard |
 | `coredns-custom` ConfigMap | `kube-system` | `<nas-hostname>` -> `<nas-ip>` |
@@ -869,11 +866,11 @@ workloads. The initial policy set covers:
 
 Inspect them with `kubectl get clusterpolicy` and the results with
 `kubectl get policyreport -A`. The initial audit found violations in
-cert-manager, Donetick, monitoring, RabbitMQ, the NFS provisioner, and the
-Synology CSI driver.
+cert-manager, Donetick, monitoring, the NFS provisioner, and the Synology CSI
+driver.
 
-The real issues are fixed: cert-manager, Donetick, and RabbitMQ now set CPU
-and memory limits. Narrow `PolicyException` resources cover the legitimate
+The real issues are fixed: cert-manager and Donetick now set CPU and memory
+limits. Narrow `PolicyException` resources cover the legitimate
 platform workloads that need host access:
 
 - `allow-node-exporter-host-access` for `hostNetwork`/`hostPath`.
@@ -977,8 +974,7 @@ The Synology reverse proxy must forward `git.<your-domain>` to Traefik at
 | Forgejo | `https://git.<your-domain>` |
 | Homepage | `https://home.<your-domain>` |
 | ntfy | `https://ntfy.<your-domain>` |
-| RabbitMQ MQTT | `mqtt://<node-ip>:1883` |
-| RabbitMQ management | `http://localhost:15672` after `kubectl -n messaging port-forward svc/rabbitmq 15672:15672` |
+| MQTT (Mosquitto) | `mqtt://<node-ip>:1883` |
 | AdGuard web | `http://<node-ip>:<adguard-web-nodeport>` |
 | AdGuard DNS (UDP) | `<node-ip>:<adguard-dns-udp-nodeport>` |
 | AdGuard DNS (TCP) | `<node-ip>:<adguard-dns-tcp-nodeport>` |
@@ -1171,10 +1167,8 @@ SingleBinary Loki with filesystem/TSDB storage. Re-enable them only if Loki is
 split into read/write/backend components or ingestion grows enough to need a
 shared cache.
 
-The rendered workload requests total about 4Gi of memory and 1.3 CPU. The
-RabbitMQ operator and broker are managed outside the rendered Helm output; with
-their requests included, the node is roughly 5.5Gi committed, leaving room for
-bursts and future applications. Check actual pressure with:
+The rendered workload requests total about 4Gi of memory and 1.3 CPU, leaving
+room for bursts and future applications. Check actual pressure with:
 
 ```sh
 kubectl top node
@@ -1299,16 +1293,8 @@ fixed.
   `applications/apps/adguard-home/overlays/home/application.yaml`.
 - [x] Fix the Argo CD IngressRoute service name to `argo-argocd-server`, which
   matches the `argo` Helm release.
-- [x] Remove the stale `rabbitmq-values` ConfigMap and `rabbitmq-auth`
-  SealedSecret from the repo.
-- [x] Remove the orphaned Bitnami `messaging/rabbitmq` StatefulSet and its old
-  8Gi NFS PVC after confirming they hold no data.
-- [x] Delete the Released RabbitMQ NFS PV.
-- [x] Confirm the retired NAS folders are gone:
+- [x] Confirm the retired NAS folder is gone:
   - `/volume1/k8s-nfs/ntfy-ntfy-ntfy-data-pvc-e417e1f1-97ac-4c31-8182-d89a95dddad7`
-  - `/volume1/k8s-nfs/messaging-data-rabbitmq-0-pvc-dc751ff6-5697-451b-8960-7650503554ab`
-- [x] Verify the pinned `rabbitmq-cluster-operator` `v2.12.0` reconciles the
-  `RabbitmqCluster` into a `rabbitmq-server` StatefulSet.
 - [ ] Verify the `postgres` security context on the cluster. It now runs as
   UID/GID 70 and needs the CSI volume to honor `fsGroup`.
 

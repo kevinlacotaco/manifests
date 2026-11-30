@@ -71,6 +71,5 @@ data:
         friendly_name: '0x282c02bfffec61e0'
 kind: ConfigMap
 metadata:
-  creationTimestamp: null
   name: zigbee2mqtt-config
   namespace: radio

@@ -6,7 +6,7 @@ resources:
   - coredns
   - nfs-subdir-external-provisioner
   - postgresql
-  - rabbitmq
+  - messaging
   - mqtt
   - sealed-secrets
   - synology-csi

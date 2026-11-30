@@ -13,7 +13,7 @@ Phase 1 scaffold. This directory is intentionally untracked for initial review.
 
 NAS: 192.168.68.138. Exports: `/volume1/k8s-nfs`, `/volume1/k8s-backups`.
 Internal DNS: `home.arpa`, AdGuard at 192.168.68.72 (physical primary) and
-192.168.68.71 (cluster secondary). MQTT: existing RabbitMQ.
+192.168.68.71 (cluster secondary). MQTT: Mosquitto at `mqtt.messaging`.
 
 ## Usage
 
@@ -65,7 +65,7 @@ kubectl taint node grapple homelab.io/radios=true:NoSchedule
 
 The Argo application `radio` owns the Zigbee2MQTT, rtl_433, and Theengs
 workloads, plus their MQTT secret, NetworkPolicies, and the Zigbee2MQTT
-Service/Ingress. MQTT points at `rabbitmq.messaging.svc.cluster.local:1883`.
+Service/Ingress. MQTT points at `mqtt.messaging.svc.cluster.local:1883`.
 
 The `wifi` role installs `grapple_wpa_supplicant.conf` from the repo root. That
 file contains the WiFi PSK and is gitignored; for a fresh image, copy it to the

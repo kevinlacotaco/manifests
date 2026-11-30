@@ -9,7 +9,6 @@
 /applications/apps/ntfy/ntfy-secret.yaml
 /applications/observability/monitoring/grafana-admin-secret.yaml
 /applications/platform/postgresql/postgres-secret.yaml
-/applications/platform/rabbitmq/rabbitmq-secret.yaml
 /applications/platform/synology-csi/client-info.yaml
 /applications/platform/synology-csi/client-info-secret.yaml
 
@@ -21,7 +20,6 @@
 
 # Generated or local artifacts.
 /combined.yaml
-/applications/platform/rabbitmq-*.tgz
 /.bin/
 /.venv/
 /.tmp/

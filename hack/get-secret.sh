@@ -34,7 +34,7 @@ grafana           monitoring/grafana-admin-credentials
 alertmanager-ntfy monitoring/alertmanager-ntfy
 speedtest         speedtest-tracker/speedtest-tracker-secrets
 adguard           networking/adguard-secret
-rabbitmq          messaging/rabbitmq-mqtt-auth
+mqtt              messaging/mosquitto-auth
 synology-csi      synology-csi/0.10.1-client-info
 EOF
 }
@@ -83,9 +83,9 @@ case "$app" in
     namespace="networking"
     secrets=("adguard-secret")
     ;;
-  rabbitmq)
+  mqtt)
     namespace="messaging"
-    secrets=("rabbitmq-mqtt-auth")
+    secrets=("mosquitto-auth")
     ;;
   synology-csi)
     namespace="synology-csi"

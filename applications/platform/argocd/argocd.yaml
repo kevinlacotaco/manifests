@@ -19,7 +19,11 @@ spec:
       values: |
         global:
           domain: argocd.lakotko.synology.me
-          addPrometheusAnnotations: true
+          # Prometheus scrapes the four Argo metrics services through the
+          # explicit jobs in applications/observability/monitoring/prometheus.yaml.
+          # Leaving these annotations enabled makes kubernetes-service-endpoints
+          # scrape the same services a second time.
+          addPrometheusAnnotations: false
         configs:
           params:
             server.insecure: "true"
