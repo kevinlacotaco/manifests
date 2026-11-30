@@ -209,7 +209,6 @@ flowchart LR
     VALKEY["Valkey / Redis"]
     ARGO["Argo CD"]
     BACKUP["Kopia + DB dumps"]
-    RABBITMQ["RabbitMQ"]
     FORGEJO["Forgejo"]
     FORGEJO_RUNNER["Forgejo runner"]
   end
@@ -255,7 +254,6 @@ flowchart LR
   FORGEJO -->|"DB"| POSTGRES
   FORGEJO_RUNNER -.->|"runner config"| ISCSI
   POSTGRES -.->|"10Gi PVC"| ISCSI
-  RABBITMQ -.->|"20Gi PVC"| ISCSI
   GRAFANA -.->|"SQLite"| ISCSI
   KUMA -.->|"SQLite"| ISCSI
   NTFY -.->|"SQLite"| ISCSI
@@ -285,7 +283,7 @@ flowchart LR
   classDef none fill:#f5f5f5,stroke:#9e9e9e,color:#424242;
 
   class MEALIE,PAPERLESS,FORGEJO both;
-  class DONETICK,AUTHELIA,SPEEDTEST,GRAFANA,KUMA,NTFY,ADGUARD,LOKI,POSTGRES,RABBITMQ,ISCSI,FORGEJO_RUNNER iscsi;
+  class DONETICK,AUTHELIA,SPEEDTEST,GRAFANA,KUMA,NTFY,ADGUARD,LOKI,POSTGRES,ISCSI,FORGEJO_RUNNER iscsi;
   class BACKUP,NFS,KOPIA nfs;
   class TRAEFIK,ARGO,HOMEPAGE,OMNI,PROM,VALKEY,EPHEMERAL,ZIGBEE,MQTT,RTL,BLE,AUTOMATION,USB none;
 ```
@@ -309,7 +307,6 @@ document/media/repository files and Postgres for relational data.
 | ntfy | — | `ntfy-data-iscsi` SQLite | iSCSI only |
 | AdGuard Home | — | `adguard-home-pvc` SQLite | iSCSI only |
 | Loki | — | `storage-loki-0` chunks / TSDB | iSCSI only |
-| RabbitMQ | — | 20Gi PVC | iSCSI only |
 | Postgres | — | 10Gi PVC | iSCSI only |
 | Prometheus | — | — | `emptyDir`; metrics are lost on restart |
 | Homepage | — | — | ConfigMap only |

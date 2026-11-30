@@ -21,6 +21,10 @@ spec:
       labels:
         app: authelia
         requires-db: postgres
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9959"
+        prometheus.io/path: "/metrics"
     spec:
       enableServiceLinks: false
       securityContext:
@@ -47,6 +51,9 @@ spec:
         ports:
         - name: http
           containerPort: 9091
+          protocol: TCP
+        - name: metrics
+          containerPort: 9959
           protocol: TCP
         env:
         - name: AUTHELIA_SESSION_SECRET

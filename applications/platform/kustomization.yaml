@@ -6,7 +6,7 @@ resources:
   - coredns
   - nfs-subdir-external-provisioner
   - postgresql
-  - rabbitmq
+  - messaging
   - mqtt
   - sealed-secrets
   - synology-csi
@@ -15,6 +15,7 @@ resources:
   - authelia
   - crowdsec
   - backup
+  - k3s-backup
   - renovate
   - cert-manager
   - cert-manager-test
