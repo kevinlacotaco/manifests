@@ -17,10 +17,7 @@ defaultPodOptions:
 controllers:
   donetick:
     type: deployment
-    strategy: RollingUpdate
-    rollingUpdate:
-      surge: 1
-      unavailable: "0%"
+    strategy: Recreate
 
     containers:
       app:
