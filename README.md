@@ -522,13 +522,14 @@ Runs `hack/validate.sh`, which currently does the following:
    Inline `helm.values` are written to temporary files, and `$values/...`
    references are resolved against this checkout.
 4. Runs `kubeconform` in strict mode against Kubernetes `1.33.0` schemas on
-   both the Kustomize and Helm-rendered output. It also uses the Datree CRDs
-   catalog for CRDs such as Argo CD `Application`, `SealedSecret`,
-   `IngressRoute`, and `HelmChartConfig`.
+   both the Kustomize and Helm-rendered output. Generated
+   `metadata.creationTimestamp` fields are stripped from temporary copies
+   first. It also uses the Datree CRDs catalog for CRDs such as Argo CD
+   `Application`, `SealedSecret`, `IngressRoute`, and `HelmChartConfig`.
    `CustomResourceDefinition` objects themselves are skipped because the
    Kubernetes JSON schema catalog does not publish a schema for that kind.
-5. Runs `kubeconform` on standalone manifests under `applications/`
-   (excluding `kustomization.yaml` and `values.yaml`).
+5. Runs `kubeconform` on sanitized copies of standalone manifests under
+   `applications/` (excluding `kustomization.yaml` and `values.yaml`).
 6. Runs `kube-linter` on the Kustomize and Helm-rendered output.
 
 Current baseline (at the time of writing):
@@ -729,6 +730,11 @@ Rules:
 - **Never commit plaintext Secrets.** `.gitignore` blocks the known plaintext
   filenames, and the pre-commit `gitleaks` hook catches most accidents.
 - SealedSecret files are safe to commit.
+- Remove generated `metadata.creationTimestamp: null` fields (including the
+  copy under `spec.template.metadata`) before committing. `kubectl` and
+  `kubeseal` can emit this server-managed field again when resealing; strict
+  schema validation strips it from temporary render output, but committed
+  manifests should not contain it.
 - SealedSecrets are encrypted to the controller's key. If that key is lost,
   existing SealedSecrets cannot be decrypted. Back up the controller key:
 

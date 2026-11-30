@@ -25,6 +25,8 @@ YAMLLINT="${YAMLLINT:-yamllint}"
 KUBE_LINTER="${KUBE_LINTER:-kube-linter}"
 KUBE_VERSION="${KUBE_VERSION:-1.33.0}"
 RENDER_HELM="${RENDER_HELM:-$ROOT/hack/render-helm.sh}"
+PYTHON="${PYTHON:-$VENV/bin/python}"
+STRIP_CREATION_TIMESTAMP="${STRIP_CREATION_TIMESTAMP:-$ROOT/hack/strip-creation-timestamp.py}"
 
 CRD_SCHEMA='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
@@ -46,6 +48,11 @@ need "$KUBE_LINTER"
 
 if ! command -v helm >/dev/null 2>&1; then
   echo "error: 'helm' not found. Install Helm 3 before running validation." >&2
+  exit 2
+fi
+
+if [ ! -x "$PYTHON" ] || [ ! -f "$STRIP_CREATION_TIMESTAMP" ]; then
+  echo "error: validation Python or sanitizer not found. Run 'make tools' first." >&2
   exit 2
 fi
 
@@ -110,14 +117,21 @@ step "Schema validation (Kubernetes $KUBE_VERSION, Helm-rendered manifests)"
 if [ "${#helm_built[@]}" -eq 0 ]; then
   echo "no Helm-rendered manifests to validate"
 else
-  # CRDs are skipped because the Kubernetes JSON schema catalog does not
-  # publish a schema for the CustomResourceDefinition kind itself.
-  if ! "$KUBECONFORM" -strict -summary -kubernetes-version "$KUBE_VERSION" \
-      -schema-location default \
-      -schema-location "$CRD_SCHEMA" \
-      -skip CustomResourceDefinition \
-      -output text "${helm_built[@]}"; then
+  helm_schema="$tmp/schema/helm"
+  if ! "$PYTHON" "$STRIP_CREATION_TIMESTAMP" \
+      --output "$helm_schema" --root "$helm_out" "${helm_built[@]}"; then
     fail=1
+  else
+    mapfile -t helm_schema_files < <(find "$helm_schema" -name '*.yaml' -type f | sort)
+    # CRDs are skipped because the Kubernetes JSON schema catalog does not
+    # publish a schema for the CustomResourceDefinition kind itself.
+    if ! "$KUBECONFORM" -strict -summary -kubernetes-version "$KUBE_VERSION" \
+        -schema-location default \
+        -schema-location "$CRD_SCHEMA" \
+        -skip CustomResourceDefinition \
+        -output text "${helm_schema_files[@]}"; then
+      fail=1
+    fi
   fi
 fi
 
@@ -126,11 +140,18 @@ if [ "${#built[@]}" -eq 0 ]; then
   echo "no rendered manifests to validate"
   fail=1
 else
-  if ! "$KUBECONFORM" -strict -summary -kubernetes-version "$KUBE_VERSION" \
-      -schema-location default \
-      -schema-location "$CRD_SCHEMA" \
-      -output text "${built[@]}"; then
+  build_schema="$tmp/schema/build"
+  if ! "$PYTHON" "$STRIP_CREATION_TIMESTAMP" \
+      --output "$build_schema" --root "$tmp/build" "${built[@]}"; then
     fail=1
+  else
+    mapfile -t build_schema_files < <(find "$build_schema" -name '*.yaml' -type f | sort)
+    if ! "$KUBECONFORM" -strict -summary -kubernetes-version "$KUBE_VERSION" \
+        -schema-location default \
+        -schema-location "$CRD_SCHEMA" \
+        -output text "${build_schema_files[@]}"; then
+      fail=1
+    fi
   fi
 fi
 
@@ -149,11 +170,18 @@ done
 if [ "${#raw[@]}" -eq 0 ]; then
   echo "no standalone manifests found"
 else
-  if ! "$KUBECONFORM" -strict -summary -kubernetes-version "$KUBE_VERSION" \
-      -schema-location default \
-      -schema-location "$CRD_SCHEMA" \
-      -output text "${raw[@]}"; then
+  raw_schema="$tmp/schema/standalone"
+  if ! "$PYTHON" "$STRIP_CREATION_TIMESTAMP" \
+      --output "$raw_schema" --root "$ROOT" "${raw[@]}"; then
     fail=1
+  else
+    mapfile -t raw_schema_files < <(find "$raw_schema" -name '*.yaml' -type f | sort)
+    if ! "$KUBECONFORM" -strict -summary -kubernetes-version "$KUBE_VERSION" \
+        -schema-location default \
+        -schema-location "$CRD_SCHEMA" \
+        -output text "${raw_schema_files[@]}"; then
+      fail=1
+    fi
   fi
 fi
 
