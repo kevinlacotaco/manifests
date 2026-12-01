@@ -56,7 +56,7 @@ views:
             icon: mdi:cctv
           - type: custom:frigate-modern-hass-card
             title: Cameras
-            subtitle: Driveway, Attic 3, and Attic 4
+            subtitle: Driveway and Attic 1-4
             default_view: grid
             live_provider: hls
             grid_columns: 2
@@ -66,16 +66,14 @@ views:
             cameras:
               - entity: camera.driveway
                 name: Driveway
+              - entity: camera.attic_1
+                name: Attic 1
+              - entity: camera.attic_2
+                name: Attic 2
               - entity: camera.attic_3
                 name: Attic 3
               - entity: camera.attic_4
                 name: Attic 4
-          - type: custom:mushroom-template-card
-            primary: Attic 1 & Attic 2
-            secondary: Offline — no route to host
-            icon: mdi:cctv-off
-            icon_color: red
-            entity: camera.attic_1
 
       - type: grid
         cards:
