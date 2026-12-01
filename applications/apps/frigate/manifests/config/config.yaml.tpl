@@ -52,7 +52,7 @@ go2rtc:
     attic-1-detect:
       - "ffmpeg:attic-1#video=h264#width=1280#height=720#hardware=vaapi"
     attic-2:
-      - rtsp://{FRIGATE_ATTIC2_CREDENTIALS}@192.168.68.76/live0
+      - rtsp://{FRIGATE_ATTIC2_CREDENTIALS}@192.168.68.85/live0
       #- "ffmpeg:attic-2#audio=opus"
     attic-2-detect:
       - "ffmpeg:attic-2#video=h264#width=1280#height=720#hardware=vaapi"
